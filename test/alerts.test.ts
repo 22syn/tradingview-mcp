@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchesAlert, matchesDescription, CONDITIONS } from '../src/alerts';
+import { isExpired, matchesAlert, matchesDescription, CONDITIONS } from '../src/alerts';
 
 /**
  * The needle passed to deleteAlerts decides which rows get pressed. On 2026-08-13 a GE
@@ -103,5 +103,13 @@ describe('matchesAlert', () => {
     const row =
       'Simple Moving Averages (20, close, 50, close) Crossing 2,432 on ARYT, 1D';
     assert.equal(matchesAlert(row, 'ARYT', CONDITIONS.crossing, 2432), false);
+  });
+});
+
+describe('isExpired', () => {
+  it('is true only for an expired row', () => {
+    assert.equal(isExpired({ detail: 'AVGOStopped — Expired' }), true);
+    assert.equal(isExpired({ detail: 'AVGOActive' }), false);
+    assert.equal(isExpired({ detail: "NXSNStopped — TriggeredWed 07 Oct '26   16:57:33" }), false);
   });
 });
