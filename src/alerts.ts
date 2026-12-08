@@ -209,6 +209,15 @@ export interface CreateAlertResult {
 export const LEVEL_TOLERANCE_PCT = 0.001;
 
 /**
+ * An expired alert is still listed in the panel but will never fire, so it must not count
+ * as "already there": treating it as present left AVGO with no live stop (2026-12-08).
+ * A triggered alert is a different thing (it did its job) and still counts.
+ */
+export function isExpired(row: { detail: string }): boolean {
+  return /Stopped\s*—\s*Expired$/.test(row.detail.trim());
+}
+
+/**
  * True when a panel row is the alert this spec would create.
  *
  * Compared field-by-field rather than as a string: TradingView renders the level with
@@ -270,7 +279,7 @@ export async function createAlert(page: Page, spec: CreateAlertSpec): Promise<Cr
 
   const existingRows = await listAlerts(page);
   const dup = existingRows.find((r) =>
-    matchesAlert(r.description, bare, CONDITIONS[condition], spec.price),
+    !isExpired(r) && matchesAlert(r.description, bare, CONDITIONS[condition], spec.price),
   );
   if (dup) {
     log(`  = ${expected} already exists`);
@@ -363,7 +372,7 @@ export async function createAlert(page: Page, spec: CreateAlertSpec): Promise<Cr
   // invalid level) leaves the dialog up and would otherwise be reported as success.
   const after = await listAlerts(page);
   const landed = after.find((r) =>
-    matchesAlert(r.description, bare, CONDITIONS[condition], spec.price),
+    !isExpired(r) && matchesAlert(r.description, bare, CONDITIONS[condition], spec.price),
   );
   if (!landed) {
     return failed(page, spec, condition, 'alert not visible in the panel after Create', expected);
@@ -465,7 +474,10 @@ export async function deleteAlerts(page: Page, descriptionContains: string): Pro
     // reuse across re-renders was tested and does not happen on this list, but the click
     // is the irreversible step and this costs one DOM read: if the handle no longer shows
     // what it was selected for, do not press delete on it.
-    const stillMatches = matches(((await bodyEl.textContent()) || '').trim());
+    // Read the DESCRIPTION node, not the row body: the body's textContent glues the symbol
+    // and status straight onto the title ("… 119.60ONTOActive"), so a needle ending in a
+    // price never had a word boundary after it and every such delete was skipped.
+    const stillMatches = matches(((await target.handle.textContent()) || '').trim());
     if (!stillMatches) {
       log(`  ⚠️ row changed under the handle before delete — skipping this pass`);
       continue;
