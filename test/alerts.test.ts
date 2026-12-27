@@ -60,6 +60,11 @@ describe('matchesAlert', () => {
     assert.equal(matchesAlert('ARYT Crossing 2,432', 'ARYT', CONDITIONS.crossing, 2432), true);
   });
 
+  it('matches the lower-case wording TradingView uses now', () => {
+    assert.equal(matchesAlert('ACME Crossing down 1,234', 'ACME', CONDITIONS.crossing_down, 1234), true);
+    assert.equal(matchesAlert('ACME Crossing down 1,234', 'ACME', CONDITIONS.crossing, 1234), false);
+  });
+
   it('does not treat Crossing Down as plain Crossing', () => {
     // "Crossing Down".includes("Crossing") is true, so a naive check conflates the two and
     // would skip creating a directional stop because an undirected alert already exists.

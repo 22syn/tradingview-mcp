@@ -107,8 +107,10 @@ export interface AlertRow {
  * textContent was exactly "Crossing Down".
  */
 async function pickOption(page: Page, itemSelector: string, label: string): Promise<boolean> {
+  // Case-insensitive: TradingView renamed "Crossing Down" to "Crossing down" (2026-12).
+  const wantedLower = label.toLowerCase();
   for (const handle of await page.$$(itemSelector)) {
-    if (((await handle.textContent()) ?? '').trim() !== label) continue;
+    if (((await handle.textContent()) ?? '').trim().toLowerCase() !== wantedLower) continue;
     const ok = await handle
       .click({ timeout: 4000 })
       .then(() => true)
@@ -123,7 +125,7 @@ async function pickOption(page: Page, itemSelector: string, label: string): Prom
     let best: HTMLElement | null = null;
     let bestDepth = -1;
     for (const el of nodes) {
-      if ((el.textContent || '').trim() !== wanted) continue;
+      if ((el.textContent || '').trim().toLowerCase() !== wanted) continue;
       const r = el.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) continue;
       let depth = 0;
@@ -136,7 +138,7 @@ async function pickOption(page: Page, itemSelector: string, label: string): Prom
     if (!best) return null;
     const r = best.getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-  }, label);
+  }, wantedLower);
   if (!box) return false;
   return page.mouse
     .click(box.x, box.y)
@@ -157,12 +159,33 @@ async function openPanel(page: Page): Promise<boolean> {
 }
 
 /**
+ * The alerts list renders only the rows on screen: hovering a row near the bottom unmounts the
+ * top ones, which once reported ten live alerts as collateral. A tall window keeps them all.
+ */
+async function withTallWindow<T>(page: Page, work: () => Promise<T>): Promise<T> {
+  const before = page.viewportSize();
+  if (!before || before.height >= PANEL_HEIGHT) return work();
+  await page.setViewportSize({ width: before.width, height: PANEL_HEIGHT });
+  try {
+    return await work();
+  } finally {
+    await page.setViewportSize(before);
+  }
+}
+
+const PANEL_HEIGHT = 4000;
+
+/**
  * Every alert currently in the account, as the panel shows them.
  *
  * Reads the panel rather than an API: TradingView's alert endpoints are not public, and
  * the whole point of this server is to drive the session the user already owns.
  */
-export async function listAlerts(page: Page): Promise<AlertRow[]> {
+export function listAlerts(page: Page): Promise<AlertRow[]> {
+  return withTallWindow(page, () => readAlerts(page));
+}
+
+async function readAlerts(page: Page): Promise<AlertRow[]> {
   await dismissPopups(page);
   if (!(await openPanel(page))) {
     log('  ⚠️ alerts panel did not open');
@@ -236,7 +259,7 @@ export function matchesAlert(
   // "Crossing Down" contains "Crossing", so a plain Crossing spec must not match a
   // directional row. Anchor on the operator sitting immediately after the symbol.
   const rest = normalized.slice(bareSymbol.length + 1);
-  if (!rest.startsWith(`${conditionLabel} `)) return false;
+  if (!rest.toLowerCase().startsWith(`${conditionLabel.toLowerCase()} `)) return false;
   const level = Number(rest.slice(conditionLabel.length + 1).trim().split(/\s/)[0]);
   if (!Number.isFinite(level)) return false;
   const tolerance = Math.max(0.005, Math.abs(price) * LEVEL_TOLERANCE_PCT);
@@ -431,7 +454,11 @@ export function matchesDescription(text: string, needle: string): boolean {
   return new RegExp(`(^|\\W)${escaped}(\\W|$)`).test(normalize(text));
 }
 
-export async function deleteAlerts(page: Page, descriptionContains: string): Promise<DeleteAlertResult> {
+export function deleteAlerts(page: Page, descriptionContains: string): Promise<DeleteAlertResult> {
+  return withTallWindow(page, () => removeAlerts(page, descriptionContains));
+}
+
+async function removeAlerts(page: Page, descriptionContains: string): Promise<DeleteAlertResult> {
   const needle = descriptionContains.replace(/,/g, '').toLowerCase().trim();
   if (!needle) return { deleted: 0, removed: [], remaining: (await listAlerts(page)).length };
 
